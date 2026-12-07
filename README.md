@@ -1,0 +1,2 @@
+# Intel-GPU-VRAM-Keepalive
+用于未接显示器时，Windows系统上载入llm权重的Intel独显在一分钟内将显存逐出到内存，导致开启下一段对话等待时间过长问题的解决方案
