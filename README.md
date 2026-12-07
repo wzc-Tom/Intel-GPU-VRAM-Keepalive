@@ -2,7 +2,34 @@
 
 用于未接显示器时，Windows 系统上载入 LLM 权重的 Intel 独显在一分钟内将显存逐出到内存，导致开启下一段对话等待时间过长问题的解决方案。
 
-**下载 [`gpu-keepalive-win64.zip`](gpu-keepalive-win64.zip)，解压后双击 `keep-vram-alive.cmd` 即可。** 程序会自己找到独立显卡，无需安装 Intel oneAPI。
+## 下载
+
+到 [**Releases**](../../releases/latest) 下载 `gpu-keepalive-win64.zip`，解压后双击 `keep-vram-alive.cmd` 即可。
+
+程序会自己找到独立显卡，**不需要安装 Intel oneAPI**（运行库已打包在 zip 里）。
+
+## 自己编译
+
+本仓库就是完整源码。需要 [Intel oneAPI Base Toolkit](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit.html)（含 DPC++/C++ 编译器与 SYCL）：
+
+```
+build.cmd
+```
+
+或手动：
+
+```
+icx -fsycl /EHsc -O2 keepalive.cpp -o gpu-keepalive.exe
+```
+
+编译出的 `gpu-keepalive.exe` 依赖 `sycl9.dll` 等几个 Intel 运行库，它们在本机 oneAPI 安装目录里；要发给别人用请按 Releases 里那个 zip 的组织方式打包。
+
+| 文件 | 说明 |
+| --- | --- |
+| `keepalive.cpp` | 全部源码（单文件） |
+| `keep-vram-alive.cmd` | 启动脚本 |
+| `build.cmd` | 一键编译 |
+| `LICENSE` | MIT |
 
 ---
 

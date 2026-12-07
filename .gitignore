@@ -1,0 +1,22 @@
+# Build output: produced by build.cmd
+gpu-keepalive.exe
+
+# Release packaging: attach the zip to a GitHub Release instead of committing it
+gpu-keepalive-win64.zip
+_dist/
+*.zip
+
+# Visual Studio / build intermediates
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+.vs/
+Debug/
+Release/
+x64/
+
+# Local notes
+path-backup/
+_probe/
