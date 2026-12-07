@@ -1,5 +1,11 @@
 # Intel-GPU-VRAM-Keepalive
-用于未接显示器时，Windows系统上载入llm权重的Intel独显在一分钟内将显存逐出到内存，导致开启下一段对话等待时间过长问题的解决方案
+
+用于未接显示器时，Windows 系统上载入 LLM 权重的 Intel 独显在一分钟内将显存逐出到内存，导致开启下一段对话等待时间过长问题的解决方案。
+
+**下载 [`gpu-keepalive-win64.zip`](gpu-keepalive-win64.zip)，解压后双击 `keep-vram-alive.cmd` 即可。** 程序会自己找到独立显卡，无需安装 Intel oneAPI。
+
+---
+
 # GPU 显存保活（gpu-keepalive）
 
 防止 Windows 在显卡空闲时把显存内容换出到系统内存。**程序会自己找到独立显卡，双击就能用。**
@@ -8,11 +14,11 @@
 
 Windows 的显示驱动会在显卡一段时间没有收到任何 GPU 提交后，把它的驻留内存降级（demote）掉。
 
-在你这张没接显示器的 Intel Arc Pro B70 上实测：一个 8 GiB 的分配块**闲置约 90 秒就完全消失**。
+在没接显示器的 Intel Arc Pro B70 上实测：一个 8 GiB 的分配块**闲置约 90 秒就完全消失**。
 
 这对本地跑大模型很致命——引擎仍然认为模型"已加载"，但权重其实已经被搬到系统内存、再落到页面文件里。下一个请求得把全部权重重新搬回显存。有报告实测：prompt 处理速度从 174 tok/s 掉到 1.9 tok/s。
 
-在我这里用真实的 35B MoE 模型测（不发任何请求，纯闲置）：
+用真实的 35B MoE 模型测（不发任何请求，纯闲置）：
 
 | 空闲时间 | 引擎占用显存 |
 | --- | --- |
@@ -34,7 +40,7 @@ Windows 的显示驱动会在显卡一段时间没有收到任何 GPU 提交后�
 | 不用本程序 | 8267.8 MiB → **0 MiB**（保留 0%）|
 | 用本程序 | 8267.8 MiB → **8267.8 MiB**（保留 100%）|
 
-真实 25.5 GiB 模型驻留、纯闲置：**4 分钟内稳定在 25,548 MiB**，而不用时约 2 分钟就归零。
+**默认间隔 30 秒。** 实测到的驱逐触发点约在 45～60 秒（随内存压力浮动），30 秒留出了明显余量。
 
 开销：常驻内存约 85 MB，跑几十分钟累计 CPU 只有几秒。
 
@@ -51,6 +57,7 @@ keep-vram-alive.cmd --watch-process 名称  只在指定程序运行时才工作
 keep-vram-alive.cmd --name "B580"        只锁定名字含 B580 的显卡
 keep-vram-alive.cmd --index 1            只锁定编号为 1 的显卡
 keep-vram-alive.cmd --all-gpus           锁定全部显卡（含核显）
+keep-vram-alive.cmd --interval-ms 10000  改提交间隔（默认 30000，即 30 秒）
 ```
 
 ### 建议用 `--watch-process`
@@ -89,10 +96,12 @@ keep-vram-alive.cmd --watch-process xestrata-engine
 实际采用的判据是 **PCI 总线位置**：核显集成在芯片组上，固定在**总线 0**；独显占用插槽，总线号更高（B70 是总线 30）。
 
 Windows 把这个信息记在每个适配器的：
+
 ```
 HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<设备ID>\<实例>\LocationInformation
 ```
-格式为先 `(总线, 设备, 功能)`，再配合同一适配器驱动键里的显示名称，就能把 SYCL 设备对应过去。
+
+格式为 `(总线, 设备, 功能)`，再配合同一适配器驱动键里的显示名称，就能把 SYCL 设备对应过去。
 
 如果读不到这些信息，程序会**保留全部显卡而不是一个都不留**——多唤醒一张卡无害，什么都不保护才是问题。
 
@@ -100,11 +109,11 @@ HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<设备ID>\<实例>\LocationInformation
 
 - Windows 10 或 11
 - 一块独立显卡。本包基于 SYCL 构建，因此面向 **Intel** Arc（A 系列、B 系列、Pro）。显卡可以不接显示器。
-- **不需要安装 Intel oneAPI**——运行库已经放在本目录里。
+- **不需要安装 Intel oneAPI**——运行库已经放在压缩包里。
 
 > Windows 的这个空闲回收行为并非 Intel 独有（AMD 显卡也有同样报告），但本程序需要 Intel 显卡才能运行。
 
-## 文件说明
+## 压缩包内文件
 
 | 文件 | 用途 |
 | --- | --- |
@@ -139,7 +148,7 @@ HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<设备ID>\<实例>\LocationInformation
 ## 常见问题
 
 **双击后立刻退出，或报 0xC0000135。**
-说明缺 SYCL 运行库。本目录里所有 DLL 都必须和 `gpu-keepalive.exe` 放在一起。
+说明缺 SYCL 运行库。压缩包里所有 DLL 都必须和 `gpu-keepalive.exe` 放在一起。
 
 **报 `error: no GPU device name contains "..."`。**
 名字没匹配上。先运行 `--list`，照它打印的名字填。
@@ -148,7 +157,7 @@ HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<设备ID>\<实例>\LocationInformation
 用 `--name` 或 `--index` 指定单张卡，或用 `--watch-process` 限定只在某个程序运行时工作。
 
 **程序在跑，但显存照样掉。**
-看启动时打印的那行，确认选的是你以为的那张卡。如果选错了（或选到了核显），用 `--name` 指定。
+两种可能：一是间隔太长（可试 `--interval-ms 10000`），二是选错了卡。看启动时打印的那行，确认选的是你以为的那张；如果选到了核显，用 `--name` 指定。
 
 ## 背景资料
 
