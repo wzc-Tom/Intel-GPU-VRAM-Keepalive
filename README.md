@@ -1,4 +1,206 @@
+<div align="center">
+
 # Intel-GPU-VRAM-Keepalive
+
+Prevents Windows from evicting a loaded LLM's weights out of an idle Intel Arc dGPU's VRAM — for headless GPUs. A no-op GPU kernel heartbeat resets the driver's idle timer. Double-click to run; no oneAPI install needed.
+
+[![English](https://img.shields.io/badge/%F0%9F%87%BA%F0%9F%87%B8%20English-2f81f7?style=for-the-badge)](#english)
+[![简体中文](https://img.shields.io/badge/%F0%9F%87%A8%F0%9F%87%B3%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-de2910?style=for-the-badge)](#chinese)
+
+</div>
+
+<a id="english"></a>
+
+## Download
+
+Grab **`gpu-keepalive-win64.zip`** from the [latest Release](../../releases/latest), unzip it, and double-click `keep-vram-alive.cmd`.
+
+The program finds the discrete GPU by itself — **no Intel oneAPI installation required** (the runtimes ship inside the zip).
+
+## Build from source
+
+This repo is the complete source. You need the [Intel oneAPI Base Toolkit](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit.html) (DPC++/C++ compiler + SYCL):
+
+```
+build.cmd
+```
+
+Or manually:
+
+```
+icx -fsycl /EHsc -O2 keepalive.cpp -o gpu-keepalive.exe
+```
+
+The compiled `gpu-keepalive.exe` depends on a few Intel runtime DLLs (`sycl9.dll` etc.) from your local oneAPI installation; when distributing it, package it the same way as the Release zip.
+
+| File | Description |
+| --- | --- |
+| `keepalive.cpp` | The entire source (single file) |
+| `keep-vram-alive.cmd` | Launcher script |
+| `build.cmd` | One-click build |
+| `LICENSE` | MIT |
+
+## What it fixes
+
+Windows' display driver **demotes** a GPU's resident memory after the card sees no GPU submissions for a while.
+
+Measured on a headless Intel Arc Pro B70: an 8 GiB allocation **completely disappears after ~90 s of idle**.
+
+This is fatal for local LLMs — the engine still thinks the model is "loaded", but the weights have actually been moved to system RAM and then into the page file. The next request has to re-upload everything. One reported measurement: prompt processing drops from 174 tok/s to 1.9 tok/s.
+
+Tested with a real 35B MoE model (no requests, pure idle):
+
+| Idle time | Engine VRAM usage |
+| --- | --- |
+| 2 s | 26,588 MiB |
+| 65 s | 15,725 MiB |
+| 99 s | 3,949 MiB |
+| 193 s | **0 MiB** |
+
+The process stays alive and responsive the whole time — **only the VRAM disappears**.
+
+## How it works
+
+`gpu-keepalive.exe` submits a **do-nothing GPU kernel** at a fixed interval. The submission itself counts as GPU activity, so the driver's idle timer keeps resetting and the VRAM is never reclaimed. The kernel does no computation, so it doesn't interfere with anything else running on the card.
+
+Controlled test with the same 8 GiB allocation:
+
+| | Result |
+| --- | --- |
+| Without the tool | 8267.8 MiB → **0 MiB** (0% retained) |
+| With the tool | 8267.8 MiB → **8267.8 MiB** (100% retained) |
+
+**Default interval: 30 s.** The eviction trigger was measured at roughly 45–60 s (varies with memory pressure); 30 s leaves clear headroom.
+
+Overhead: ~85 MB resident RAM; a few seconds of cumulative CPU over tens of minutes.
+
+## Usage
+
+**Just double-click `keep-vram-alive.cmd`** — it auto-detects the discrete GPU and keeps its VRAM resident.
+
+For finer control, run it from a command line:
+
+```
+keep-vram-alive.cmd                      auto-detect, lock the discrete GPU
+keep-vram-alive.cmd --list               list found GPUs and which ones will be locked
+keep-vram-alive.cmd --watch-process NAME only run while the named process is running
+keep-vram-alive.cmd --name "B580"        lock only GPUs whose name contains B580
+keep-vram-alive.cmd --index 1            lock only GPU #1
+keep-vram-alive.cmd --all-gpus           lock every GPU (including iGPUs)
+keep-vram-alive.cmd --interval-ms 10000  change the submission interval (default 30000 = 30 s)
+```
+
+### Recommended: `--watch-process`
+
+It makes the tool **submit kernels only while the named process is running**, so the GPU isn't touched while no model is loaded:
+
+```
+keep-vram-alive.cmd --watch-process llama-server
+keep-vram-alive.cmd --watch-process xestrata-engine
+```
+
+(Write the process name, without `.exe`.)
+
+### Check the verdict with `--list`
+
+```
+[0] Intel(R) Arc(TM) Pro B70 Graphics   (level_zero)  [discrete - will be kept]
+[1] Intel(R) Arc(TM) Graphics           (level_zero)  [integrated - skipped]
+[2] Intel(R) Arc(TM) Graphics           (opencl)      [integrated - skipped]
+[3] Intel(R) Arc(TM) Pro B70 Graphics   (opencl)      [discrete - will be kept]
+```
+
+Each physical card appears twice (once via OpenCL, once via Level Zero). The tool creates **one submission queue per physical GPU**, so there's no double work.
+
+## How the discrete GPU is identified
+
+**Not by VRAM size.** On this machine:
+
+| GPU | Reported global_mem_size | Reality |
+| --- | --- | --- |
+| Arc Pro B70 | 31.2 GiB | 32 GiB of real VRAM |
+| Arc iGPU | 25.3 GiB | **zero VRAM** — reporting a share of system RAM |
+
+System RAM is 31.5 GiB — both numbers are close to it. Any size-based rule either keeps the iGPU or drops the real card.
+
+The actual criterion is the **PCI bus location**: the iGPU sits on the chipset at **bus 0**; a discrete card occupies a slot with a higher bus number (bus 30 for the B70). Windows records this per adapter at:
+
+```
+HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<device-id>\<instance>\LocationInformation
+```
+
+as `(bus, device, function)`, combined with the display name from the adapter's driver key to map SYCL devices.
+
+If that information can't be read, the tool **keeps every GPU rather than none** — waking one extra card is harmless; protecting nothing is the problem.
+
+## Requirements
+
+- Windows 10 or 11
+- A discrete GPU. The package is built on SYCL, so it targets **Intel** Arc (A-series, B-series, Pro). The card may be headless.
+- **No Intel oneAPI installation** — the runtimes ship in the zip.
+
+> The idle-reclaim behaviour isn't Intel-only (AMD cards have the same reports), but this program needs an Intel GPU to run.
+
+## What's in the zip
+
+| File | Purpose |
+| --- | --- |
+| `keep-vram-alive.cmd` | **double-click this to start** |
+| `gpu-keepalive.exe` | Main program |
+| `sycl9.dll`, `ur_*.dll`, `libmmd.dll`, `tbb12.dll` | SYCL runtimes — must sit next to the exe |
+
+**Don't move the exe out of the folder** — it needs those DLLs beside it.
+
+## Autostart (optional)
+
+Put a shortcut to `keep-vram-alive.cmd` in:
+
+```
+%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup
+```
+
+Or create a "at logon" scheduled task.
+
+## Verify it works
+
+With the model loaded and idle, check Task Manager (Performance → GPU → Dedicated GPU memory), or:
+
+```powershell
+(Get-Counter '\GPU Process Memory(*)\Dedicated Usage').CounterSamples |
+  Where-Object { $_.CookedValue -gt 100MB } |
+  Select-Object InstanceName, @{N='MiB';E={[math]::Round($_.CookedValue/1MB,0)}}
+```
+
+While the tool runs, the number stays put even if you do nothing; stop the tool and the number drops within a minute or two.
+
+## FAQ
+
+**Exits immediately on double-click, or reports 0xC0000135.**
+Missing SYCL runtimes. Every DLL from the zip must sit next to `gpu-keepalive.exe`.
+
+**Reports `error: no GPU device name contains "..."`.**
+The name didn't match. Run `--list` first and use the printed name.
+
+**The card never goes idle / it locks a card I don't want locked.**
+Use `--name` or `--index` for a single card, or `--watch-process` to limit it to one program.
+
+**The tool is running but VRAM still drops.**
+Two possibilities: the interval is too long (try `--interval-ms 10000`), or the wrong card was chosen. Check the line printed at startup; if it picked the iGPU, specify the card with `--name`.
+
+## References
+
+This problem is well documented in the community:
+
+- [llama.cpp issue #25646](https://github.com/ggml-org/llama.cpp/issues/25646) — idle Intel dGPU weights evicted; prompt eval 174.41 → 1.93 tok/s
+- [llama.cpp discussion #26196](https://github.com/ggml-org/llama.cpp/discussions/26196) — same symptoms, Arc Pro B70 + Windows 11
+- [llama.cpp PR #25214](https://github.com/ggml-org/llama.cpp/pull/25214), [PR #29267](https://github.com/ggml-org/llama.cpp/pull/29267) — upstream keepalive efforts for this
+- Sockless, "Keeping Intel GPU VRAM Alive" — the same SYCL no-op-kernel idea
+
+---
+
+<a id="chinese"></a>
+
+防止 Windows 在显卡空闲时把显存内容换出到系统内存。**程序会自己找到独立显卡，双击就能用。**
 
 用于未接显示器时，Windows 系统上载入 LLM 权重的 Intel 独显在一分钟内将显存逐出到内存，导致开启下一段对话等待时间过长问题的解决方案。
 
@@ -30,12 +232,6 @@ icx -fsycl /EHsc -O2 keepalive.cpp -o gpu-keepalive.exe
 | `keep-vram-alive.cmd` | 启动脚本 |
 | `build.cmd` | 一键编译 |
 | `LICENSE` | MIT |
-
----
-
-# GPU 显存保活（gpu-keepalive）
-
-防止 Windows 在显卡空闲时把显存内容换出到系统内存。**程序会自己找到独立显卡，双击就能用。**
 
 ## 它解决的问题
 
@@ -190,7 +386,7 @@ HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<设备ID>\<实例>\LocationInformation
 
 这个问题社区里记录很多：
 
-- llama.cpp issue #25646 —— 空闲的 Intel 独显权重被逐出，prompt 处理 174.41 → 1.93 tok/s
-- llama.cpp discussion #26196 —— 同样症状的 Arc Pro B70 + Windows 11 报告
-- llama.cpp PR #25214、PR #29267 —— 上游为此加的 keepalive 方案
+- [llama.cpp issue #25646](https://github.com/ggml-org/llama.cpp/issues/25646) —— 空闲的 Intel 独显权重被逐出，prompt 处理 174.41 → 1.93 tok/s
+- [llama.cpp discussion #26196](https://github.com/ggml-org/llama.cpp/discussions/26196) —— 同样症状的 Arc Pro B70 + Windows 11 报告
+- [llama.cpp PR #25214](https://github.com/ggml-org/llama.cpp/pull/25214)、[PR #29267](https://github.com/ggml-org/llama.cpp/pull/29267) —— 上游为此加的 keepalive 方案
 - Sockless《Keeping Intel GPU VRAM Alive》—— 同样的 SYCL 空转内核思路
