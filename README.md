@@ -46,7 +46,7 @@ Windows' display driver **demotes** a GPU's resident memory after the card sees 
 
 Measured on a headless Intel Arc Pro B70: an 8 GiB allocation **completely disappears after ~90 s of idle**.
 
-This is fatal for local LLMs — the engine still thinks the model is "loaded", but the weights have actually been moved to system RAM and then into the page file. The next request has to re-upload everything. One reported measurement: prompt processing drops from 174 tok/s to 1.9 tok/s.
+This is fatal for local LLMs — the engine still thinks the model is "loaded", but the weights have actually been moved to system RAM and then into the page file. The next request has to re-upload everything.
 
 Tested with a real 35B MoE model (no requests, pure idle):
 
@@ -191,7 +191,7 @@ Two possibilities: the interval is too long (try `--interval-ms 10000`), or the 
 
 This problem is well documented in the community:
 
-- [llama.cpp issue #25646](https://github.com/ggml-org/llama.cpp/issues/25646) — idle Intel dGPU weights evicted; prompt eval 174.41 → 1.93 tok/s
+- [llama.cpp issue #25646](https://github.com/ggml-org/llama.cpp/issues/25646) — idle Intel dGPU weights evicted from VRAM
 - [llama.cpp discussion #26196](https://github.com/ggml-org/llama.cpp/discussions/26196) — same symptoms, Arc Pro B70 + Windows 11
 - [llama.cpp PR #25214](https://github.com/ggml-org/llama.cpp/pull/25214), [PR #29267](https://github.com/ggml-org/llama.cpp/pull/29267) — upstream keepalive efforts for this
 - Sockless, "Keeping Intel GPU VRAM Alive" — the same SYCL no-op-kernel idea
@@ -239,7 +239,7 @@ Windows 的显示驱动会在显卡一段时间没有收到任何 GPU 提交后�
 
 在没接显示器的 Intel Arc Pro B70 上实测：一个 8 GiB 的分配块**闲置约 90 秒就完全消失**。
 
-这对本地跑大模型很致命——引擎仍然认为模型"已加载"，但权重其实已经被搬到系统内存、再落到页面文件里。下一个请求得把全部权重重新搬回显存。有报告实测：prompt 处理速度从 174 tok/s 掉到 1.9 tok/s。
+这对本地跑大模型很致命——引擎仍然认为模型"已加载"，但权重其实已经被搬到系统内存、再落到页面文件里。下一个请求得把全部权重重新搬回显存。
 
 用真实的 35B MoE 模型测（不发任何请求，纯闲置）：
 
@@ -386,7 +386,7 @@ HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<设备ID>\<实例>\LocationInformation
 
 这个问题社区里记录很多：
 
-- [llama.cpp issue #25646](https://github.com/ggml-org/llama.cpp/issues/25646) —— 空闲的 Intel 独显权重被逐出，prompt 处理 174.41 → 1.93 tok/s
+- [llama.cpp issue #25646](https://github.com/ggml-org/llama.cpp/issues/25646) —— 空闲的 Intel 独显权重被逐出显存
 - [llama.cpp discussion #26196](https://github.com/ggml-org/llama.cpp/discussions/26196) —— 同样症状的 Arc Pro B70 + Windows 11 报告
 - [llama.cpp PR #25214](https://github.com/ggml-org/llama.cpp/pull/25214)、[PR #29267](https://github.com/ggml-org/llama.cpp/pull/29267) —— 上游为此加的 keepalive 方案
 - Sockless《Keeping Intel GPU VRAM Alive》—— 同样的 SYCL 空转内核思路
